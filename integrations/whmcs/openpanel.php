@@ -40,6 +40,10 @@ use WHMCS\Database\Capsule;
 use WHMCS\Module\Server\OpenPanel\ApiClient;
 use WHMCS\Module\Server\OpenPanel\ApiException;
 
+// unblocks a client may do in a rolling 24 hours, counted from the activity log
+const OPENPANEL_UNBLOCK_DAILY_LIMIT = 3;
+const OPENPANEL_UNBLOCK_LOG_PREFIX = 'OpenPanel IP unblock: ';
+
 
 # ======================================================================
 # START Module definition
@@ -88,6 +92,13 @@ function openpanel_ConfigOptions()
             'Type' => 'yesno',
             'SimpleMode' => true,
             'Description' => 'For Reseller Account products: when ticked, Terminate also deletes every account the reseller owns. Otherwise they move to the OpenAdmin administrator.',
+        ],
+        // configoption4
+        'IP Unblock' => [
+            'FriendlyName' => 'Client IP unblock',
+            'Type' => 'yesno',
+            'SimpleMode' => true,
+            'Description' => 'Let clients check an IP address in the server\'s CSF firewall and remove automatic blocks from the client area, up to ' . OPENPANEL_UNBLOCK_DAILY_LIMIT . ' unblocks per client in 24 hours.',
         ],
     ];
 }
@@ -401,13 +412,146 @@ function openpanel_AdminSingleSignOn(array $params)
 */
 function openpanel_ClientArea(array $params)
 {
+    return openpanelClientAreaPage($params);
+}
+
+function openpanel_ClientAreaAllowedFunctions()
+{
+    return ['Unblock IP' => 'unblockIp'];
+}
+
+/*
+    IP UNBLOCK (client area form in templates/clientarea.tpl)
+    Looks the IP up with CSF's grep and removes it with CSF's kill (csf -dr
+    and csf -trd) through POST /api/security/firewall. Only automatic blocks
+    are removed: a csf.deny entry without an lfd comment was added by the
+    server admin, so the client is sent to support instead.
+*/
+function openpanel_unblockIp(array $params)
+{
+    if (!openpanelYes($params['configoption4'] ?? '')) {
+        return openpanelClientAreaPage($params, ['type' => 'danger', 'message' => 'IP unblocking is not available for this service.']);
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+        return openpanelClientAreaPage($params);
+    }
+    if (function_exists('check_token')) {
+        check_token('WHMCS.default');
+    }
+
+    $ip = trim((string) ($_POST['unblock_ip'] ?? ''));
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        return openpanelClientAreaPage($params, ['type' => 'danger', 'message' => 'Enter a valid public IPv4 or IPv6 address.'], $ip);
+    }
+
+    $serviceId = (int) ($params['serviceid'] ?? 0);
+    $clientId = (int) ($params['userid'] ?? 0);
+
+    try {
+        $api = new ApiClient($params);
+        $block = openpanelFirewallLookup($api, $ip);
+
+        if ($block === null) {
+            return openpanelClientAreaPage($params, ['type' => 'info', 'message' => $ip . ' is not blocked by the firewall on this server.'], $ip);
+        }
+        if (!$block['automatic']) {
+            return openpanelClientAreaPage($params, [
+                'type' => 'warning',
+                'message' => $ip . ' was blocked by the server administrator and can\'t be removed here. Please open a support ticket.',
+            ], $ip);
+        }
+
+        $used = openpanelUnblocksToday($clientId);
+        if ($used >= OPENPANEL_UNBLOCK_DAILY_LIMIT) {
+            return openpanelClientAreaPage($params, [
+                'type' => 'warning',
+                'message' => $ip . ' is blocked, but you have already used all ' . OPENPANEL_UNBLOCK_DAILY_LIMIT . ' unblocks for the last 24 hours. Please try later or open a support ticket.',
+                'reason' => $block['reason'],
+            ], $ip);
+        }
+
+        $api->call('POST', '/api/security/firewall', ['action' => 'kill', 'ip' => $ip], 120);
+        logActivity(OPENPANEL_UNBLOCK_LOG_PREFIX . $ip . ' on service #' . $serviceId . ' (' . $block['reason'] . ')', $clientId);
+
+        if (openpanelFirewallLookup($api, $ip) !== null) {
+            throw new ApiException('CSF still lists ' . $ip . ' after the unblock.');
+        }
+    } catch (Throwable $e) {
+        logActivity('OpenPanel IP unblock failed for ' . $ip . ' on service #' . $serviceId . ': ' . $e->getMessage(), $clientId);
+        return openpanelClientAreaPage($params, ['type' => 'danger', 'message' => 'The firewall could not be checked right now. Please try again shortly or contact support.'], $ip);
+    }
+
+    $left = OPENPANEL_UNBLOCK_DAILY_LIMIT - $used - 1;
+    return openpanelClientAreaPage($params, [
+        'type' => 'success',
+        'message' => $ip . ' has been unblocked. Unblocks left in the next 24 hours: ' . $left . '.',
+        'reason' => $block['reason'],
+    ], $ip);
+}
+
+function openpanelClientAreaPage(array $params, ?array $result = null, ?string $ip = null): array
+{
+    $serviceId = (int) $params['serviceid'];
+    $unblock = openpanelYes($params['configoption4'] ?? '');
+
     return [
         'templatefile' => 'templates/clientarea',
         'vars' => [
-            'openpanelLoginUrl' => 'clientarea.php?action=productdetails&id=' . (int) $params['serviceid'] . '&dosinglesignon=1',
+            'openpanelLoginUrl' => 'clientarea.php?action=productdetails&id=' . $serviceId . '&dosinglesignon=1',
             'openpanelLoginLabel' => openpanelIsReseller($params) ? 'Log in to OpenAdmin' : 'Log in to OpenPanel',
+            'openpanelUnblockEnabled' => $unblock,
+            'openpanelUnblockUrl' => 'clientarea.php?action=productdetails&id=' . $serviceId . '&modop=custom&a=unblockIp',
+            'openpanelUnblockIp' => $ip ?? ($unblock ? openpanelClientIp() : ''),
+            'openpanelUnblockToken' => function_exists('generate_token') ? generate_token('plain') : '',
+            'openpanelUnblockResult' => $result,
         ],
     ];
+}
+
+/*
+    The client's IP as WHMCS sees it, so trusted proxy settings apply.
+*/
+function openpanelClientIp(): string
+{
+    try {
+        $ip = class_exists('App') ? (string) \App::getRemoteIp() : '';
+    } catch (Throwable $e) {
+        $ip = '';
+    }
+
+    return $ip !== '' ? $ip : (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+}
+
+/*
+    CSF grep through OpenAdmin. The answer is CSF's HTML page with the
+    `csf -g` output in it. Returns null when the IP is not blocked, otherwise
+    the matching line and whether lfd (or a temporary block) added it.
+*/
+function openpanelFirewallLookup(ApiClient $api, string $ip): ?array
+{
+    $output = (string) ($api->call('POST', '/api/security/firewall', ['action' => 'grep', 'ip' => $ip], 60)['output'] ?? '');
+    $text = html_entity_decode(strip_tags($output), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+    foreach (preg_split('/\R/', $text) as $line) {
+        $line = trim($line);
+        if (str_starts_with($line, 'Temporary Blocks: IP:')) {
+            return ['automatic' => true, 'reason' => $line];
+        }
+        if (str_starts_with($line, 'csf.deny:')) {
+            return ['automatic' => stripos($line, 'lfd') !== false, 'reason' => $line];
+        }
+    }
+
+    return null;
+}
+
+function openpanelUnblocksToday(int $clientId): int
+{
+    return Capsule::table('tblactivitylog')
+        ->where('userid', $clientId)
+        ->where('description', 'like', OPENPANEL_UNBLOCK_LOG_PREFIX . '%')
+        ->where('date', '>=', date('Y-m-d H:i:s', time() - 86400))
+        ->count();
 }
 
 /*

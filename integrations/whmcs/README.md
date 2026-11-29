@@ -4,6 +4,16 @@ WHMCS provisioning module for [OpenPanel](https://openpanel.com). It creates and
 
 ![The OpenPanel Account panel on a service in the WHMCS 9 admin area](screenshots/account_manage.png)
 
+## Features
+
+- **Hosting accounts:** create (user and domain), suspend, unsuspend, terminate, change package and change password, with OpenPanel plans loaded from the server
+- **Reseller accounts:** sell OpenAdmin reseller accounts on reseller packages (see [Selling reseller accounts](#selling-reseller-accounts))
+- **Single sign-on:** one-click **Log in to OpenPanel** for clients and admins, and **Log in to OpenAdmin** from the Servers page
+- **Admin account panel:** storage, domains, sites, plan limits and status on the WHMCS service page
+- **Firewall IP unblock:** clients check and remove CSF blocks for their IP from the client area, up to 3 times a day (see [Firewall IP unblock](#firewall-ip-unblock))
+- **Usage import:** daily disk usage and limits imported into WHMCS
+- **Logging:** every OpenAdmin request in the WHMCS module log, with passwords and tokens masked
+
 ## Requirements
 
 - WHMCS 9.0 or later, on PHP 8.2 or 8.3
@@ -31,7 +41,7 @@ modules/servers/openpanel/
 ├── openpanel.php                 module functions
 ├── lib/ApiClient.php             OpenAdmin API client (token cache, logging)
 ├── lib/ApiException.php
-├── templates/clientarea.tpl      client area login button
+├── templates/clientarea.tpl      client area login button and IP unblock form
 ├── templates/admin_services_tab.php            admin service panel, hosting accounts
 ├── templates/admin_services_tab_reseller.php   admin service panel, reseller accounts
 └── whmcs.json
@@ -44,9 +54,38 @@ modules/servers/openpanel/
 | Server page | Test Connection, and **Log in to OpenAdmin** (single sign-on as the server admin) |
 | Product | Plan and reseller package dropdowns loaded from the server |
 | Service, admin area | Create (user and domain), Suspend, Unsuspend, Terminate, Change Package, Change Password, **Log in to OpenPanel**, and an account panel showing storage, domains, sites, plan limits and status |
-| Service, client area | **Log in to OpenPanel**, Change Password |
+| Service, client area | **Log in to OpenPanel**, Change Password, [Firewall IP unblock](#firewall-ip-unblock) |
 | Daily cron | Disk usage import into WHMCS (`diskusage`/`disklimit`, in MB) |
 | Reseller products | See [Selling reseller accounts](#selling-reseller-accounts) |
+
+## Firewall IP unblock
+
+Clients can check whether an IP address is blocked by the CSF firewall on the server their service is on, and remove the block themselves, without opening a ticket. It works like the CSF unblock modules for cPanel servers.
+
+### What it does
+
+The service page in the client area shows a **Firewall IP unblock** box with one field and a **Check and unblock** button.
+
+1. The client's current IP address is filled in. They can replace it with another address, for example their office or home connection.
+2. The module looks the address up in CSF on the service's server (`csf -g`):
+   - **Not blocked:** the client is told so. This doesn't count toward the limit.
+   - **Blocked automatically** (a temporary block, or a `csf.deny` entry added by lfd): the module removes the permanent and temporary blocks (`csf -dr` and `csf -trd`), checks that the address is really gone, and shows the reason CSF recorded, for example `lfd: (sshd) Failed SSH login`.
+   - **Blocked by the administrator** (a `csf.deny` entry without an lfd comment): the block stays, and the client is asked to open a support ticket.
+3. Private and reserved addresses (such as `10.0.0.1` or `127.0.0.1`) are refused.
+
+### Setup
+
+1. On the OpenPanel server, CSF must be installed and running. It is by default.
+2. The server in WHMCS (**System Settings > Servers**) must use an **OpenAdmin administrator** login. Reseller logins can't use the firewall API.
+3. In WHMCS open the product, go to **Module Settings** and tick **Client IP unblock**. It is off by default, so existing products don't show the box until you turn it on.
+4. Save. Clients with that product now see the box on their service page.
+
+### Limits and logging
+
+- Each client can unblock at most **3 times in 24 hours** (a rolling window), counted across all their services. When the limit is reached, the client still sees whether the address is blocked and why, but has to wait or open a ticket. To change the number, edit `OPENPANEL_UNBLOCK_DAILY_LIMIT` at the top of `openpanel.php`. A `git pull` resets your edit.
+- Every unblock is written to the WHMCS activity log (**System Logs > Activity Log**) as `OpenPanel IP unblock: <ip> on service #<id> (<reason>)`, and the limit is counted from those entries. Deleting them resets the client's count.
+- When the firewall can't be reached, the client sees a generic message, and the error is written to the activity log as `OpenPanel IP unblock failed for <ip> ...`.
+- The form is protected with the WHMCS CSRF token.
 
 ## Selling reseller accounts
 
