@@ -1,5 +1,5 @@
 # Themes for the OpenPanel user panel, listed under OpenAdmin > Settings > OpenPanel > Theme.
-# OpenAdmin caches this file for 24h. Installed themes live in this folder (/etc/openpanel/openpanel/templates/<folder>/) and are always shown from disk,
+# OpenAdmin downloads this file again when the Theme page is opened and its copy is over an hour old. Installed themes live in this folder (/etc/openpanel/openpanel/templates/<folder>/) and are always shown from disk,
 # so a theme copied in by hand works even when it's not listed here. template=<folder> in openpanel.config picks the active one.
 #
 # folder       folder it installs into: lowercase letters, digits, - and _
@@ -38,9 +38,9 @@ themes:
     description: Redesigned user panel with a sidebar layout, an op- component kit, Overview and Tools dashboard views and a guided app installer.
     author: Arshile Gogen
     author_uri: https://github.com/caesarmind
-    version: 1.3.4
+    version: 1.3.5
     license: OpenPanel EULA
     license_uri: https://github.com/stefanpejcic/OpenPanel/blob/main/LICENSE
     uri: https://github.com/caesarmind/modern-openpanel-theme
     screenshot: https://raw.githubusercontent.com/caesarmind/modern-openpanel-theme/main/screenshot.png
-    download: https://github.com/caesarmind/modern-openpanel-theme/archive/refs/tags/v1.3.4.tar.gz
+    download: https://github.com/caesarmind/modern-openpanel-theme/archive/refs/tags/v1.3.5.tar.gz
