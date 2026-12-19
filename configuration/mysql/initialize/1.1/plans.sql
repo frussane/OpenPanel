@@ -53,7 +53,9 @@ CREATE TABLE `plans` (
   `bandwidth` int DEFAULT NULL,
   `feature_set` varchar(255) DEFAULT 'default',
   `max_email_quota` text NOT NULL,
-  `max_hourly_email` int NOT NULL DEFAULT 0
+  `max_hourly_email` int NOT NULL DEFAULT 0,
+  `upsell_plan_id` int DEFAULT NULL,
+  `upsell_url` varchar(255) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
@@ -132,6 +134,26 @@ CREATE TABLE `mcp_tokens` (
   `last_used_at` timestamp NULL DEFAULT NULL,
   `mode` varchar(10) NULL DEFAULT NULL,
   `allowed_features` text NULL DEFAULT NULL,
+  KEY `idx_user_id` (`user_id`)
+) ENGINE=InnoDB;
+
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `user_passkeys`
+--
+
+CREATE TABLE `user_passkeys` (
+  `id` int NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  `user_id` int NOT NULL,
+  `credential_id` varchar(255) NOT NULL UNIQUE,
+  `public_key` text NOT NULL,
+  `sign_count` int NOT NULL DEFAULT '0',
+  `name` varchar(100) NOT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `last_used_at` timestamp NULL DEFAULT NULL,
+  `backup_eligible` tinyint(1) NULL DEFAULT NULL,
   KEY `idx_user_id` (`user_id`)
 ) ENGINE=InnoDB;
 
